@@ -17,6 +17,7 @@ extensions=binary.parent.parent/'Resources/extensions'
 if not extensions.is_dir():raise SystemExit('Use an isolated macOS Tiled.app test build')
 tmp=tempfile.TemporaryDirectory(prefix='zzz-theme-ui-test-',dir=extensions)
 folder=Path(tmp.name);marker=folder/'result.txt'
+(folder/'assets').symlink_to(plugin.parent/'assets',target_is_directory=True)
 instrumented=plugin.read_text().replace('var tabs=[', 'var tabs=ThemeTest.tabs=[').replace('var pages=[[],[]]', 'var pages=ThemeTest.pages=[[],[]]').replace('var b=widget(d.addButton(text));', 'var b=widget(d.addButton(text));ThemeTest.buttons[text]=b;').replace("adjustments=widget(d.addCheckBox('展开单项调整',false))", "adjustments=ThemeTest.adjustments=widget(d.addCheckBox('展开单项调整',false))")
 code='var GhostThemeHeadless=true,ThemeTest={buttons:{}};\n'+instrumented+'\nGhostTheme.setResourceRoot('+json.dumps(str(root))+');\n'
 code+='''
@@ -80,7 +81,18 @@ tiled.assetOpened.connect(function(map){
   tiled.trigger('Redo');assert(widePieces(),'crop redo failed');
   GhostTheme.applyOriginalTheme(map);assert(!find('GhostTheme_Base').visible,'cropped background remains in original');
   tiled.trigger('Undo');assert(find('GhostTheme_Base').visible&&widePieces(),'original undo lost crop');
-  result='GUI_TEST_OK exclusive theme pages, browse without mutation, original cleanup, theme undo, single placement, auto-stop, selection, repeat-click ignored, flip, outside-map placement, overlapping devices, undo/redo, cancel, rectangular background undo/redo; panel height='+panel.height;panel.accept();
+  ThemeTest.tabs[2].click();
+  assert(ThemeTest.tabs[2].checked&&!ThemeTest.tabs[1].checked,'winter tab');
+  assert(ThemeTest.buttons['应用秋季地图'].text==='应用冬季地图'&&ThemeTest.buttons['生成落叶堆'].text==='生成室内雪堆','winter UI labels');
+  assert(map.property('ghost.mapTheme')==='autumn','winter tab modified map');
+  ThemeTest.buttons['应用秋季地图'].click();
+  assert(map.property('ghost.mapTheme')==='winter'&&widePieces(),'winter apply');
+  tiled.trigger('Undo');
+  assert(map.property('ghost.mapTheme')==='autumn','undo winter');
+  ThemeTest.buttons['一键生成环境装饰'].click();
+  assert(map.property('ghost.mapTheme')==='winter'&&find('GhostTheme_RoomLeaves').objectCount>0,'winter generation');
+  assert(GhostTheme.propCatalog(map).length===7,'winter devices');
+  result='GUI_TEST_OK winter,  exclusive theme pages, browse without mutation, original cleanup, theme undo, single placement, auto-stop, selection, repeat-click ignored, flip, outside-map placement, overlapping devices, undo/redo, cancel, rectangular background undo/redo; panel height='+panel.height;panel.accept();
  }catch(e){result='FAIL '+e.message+'\\n'+e.stack;}
  var f=new TextFile(MARKER,TextFile.WriteOnly);f.write(result);f.commit();
 });

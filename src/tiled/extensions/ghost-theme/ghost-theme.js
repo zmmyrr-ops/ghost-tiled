@@ -29,6 +29,12 @@ var GhostTheme = (function () {
         for(var i=0;i<roots.length;i++){
             var root=roots[i],dir=FileInfo.joinPaths(root,'Map_img/themes/abandoned-formal');
             if(root===bundledRoot||/(^|[\\/])ghost-theme-assets-v\d+([\\/]|$)/.test(root))continue;
+            // Bundled autumn art uses map03-overlay.png. Standalone projects
+            // with bundled TSX files must not be mistaken for SVN checkouts.
+            var winterDir=FileInfo.joinPaths(root,'Map_img/themes/winter-formal');
+            if(File.exists(winterDir)&&(File.exists(FileInfo.joinPaths(root,'Map_model'))||
+                (!File.exists(FileInfo.joinPaths(root,'Map_tsx/winter-map03-formal.tsx'))&&
+                 File.exists(FileInfo.joinPaths(winterDir,'map03overlay.png')))))return root;
             if(File.exists(dir)&&(File.exists(FileInfo.joinPaths(root,'Map_model'))||
                 File.exists(FileInfo.joinPaths(dir,'map03overlay.png'))||File.exists(FileInfo.joinPaths(dir,'zhongjianluoye.png'))))return root;
         }
@@ -36,6 +42,7 @@ var GhostTheme = (function () {
     }
     function projectImage(root,file,key) {
         var relative=file==='map01-original.tsx'?'Map_img/map01.png':
+            file.indexOf('winter-')===0?'Map_img/themes/winter-formal/'+(key==='map03-overlay.png'?'map03overlay.png':key):
             'Map_img/themes/abandoned-formal/'+(projectImageNames[key]||key);
         return FileInfo.joinPaths(root,relative);
     }
@@ -78,18 +85,27 @@ var GhostTheme = (function () {
         return roots;
     }
     function localBundle(map) {
-        if(projectThemeRoot(map))throw new Error('项目已使用 Map_img/themes/abandoned-formal，请更新项目素材；不会创建 ghost-theme-assets-v1。');
+        if(projectThemeRoot(map))throw new Error('项目已使用 Map_img/themes，请更新项目素材；不会创建 ghost-theme-assets-v1。');
         if(!bundledRoot||!File.exists(FileInfo.joinPaths(bundledRoot,'decoration-rules-formal.json')))return null;
         // Keep saved TMX references portable, independent of the editor installation.
         var dest=FileInfo.joinPaths(FileInfo.path(map.fileName),'ghost-theme-assets-v1');
-        try{if(!File.copy(bundledRoot,dest))throw new Error('复制失败');}
+        try{if(!File.exists(dest)){
+            if(!File.copy(bundledRoot,dest))throw new Error('复制失败');
+        }else{
+            // Upgrade existing standalone autumn bundles without replacing user files.
+            ['Map_img/themes/winter-formal','Map_tsx/winter-map03-formal.tsx','Map_tsx/winter-decorations-formal.tsx','decoration-rules-winter.json'].forEach(function(relative){
+                var path=FileInfo.joinPaths(dest,relative);
+                if(!File.exists(path)&&!File.copy(FileInfo.joinPaths(bundledRoot,relative),path))throw new Error('复制失败：'+relative);
+            });
+        }}
         catch(e){throw new Error('无法将内置主题素材复制到地图旁，请检查目录写入权限：'+dest+'（'+e.message+'）');}
         return dest;
     }
     function validTileset(ts,file) {
         if(!ts||!ts.tileCount)return false;
         if(file==='abandoned-decorations-formal.tsx'&&(ts.property('ghost.catalogVersion')!==5||ts.tileCount<45))return false;
-        if(file==='abandoned-map03-formal.tsx'&&ts.property('ghost.backgroundMode')!=='corners-v1')return false;
+        if(file==='winter-decorations-formal.tsx'&&(ts.property('ghost.catalogVersion')!==1||ts.tileCount<25))return false;
+        if((file==='abandoned-map03-formal.tsx'||file==='winter-map03-formal.tsx')&&ts.property('ghost.backgroundMode')!=='corners-v1')return false;
         // A readable TSX can still refer to missing or invalid images.
         return ts.tiles.every(function(t){return t.image.width>0&&t.image.height>0;});
     }
@@ -132,8 +148,11 @@ var GhostTheme = (function () {
         var selected=map.property('ghost.mapTheme');
         return selected ? selected === 'autumn' : map.property('ghost.theme') === 'abandoned-v1';
     }
-    function setAutumnLayers(map, visible) {
-        ['Base','Corners','Edges','Scatter','RoomLeaves','Grass','Props','Components','Scenes'].forEach(function(suffix){var l=layer(map,PREFIX+suffix);if(l)l.visible=visible;});
+    function isWinterTheme(map) {return map.property('ghost.mapTheme')==='winter';}
+    function isSeasonal(map) {return isAutumnTheme(map)||isWinterTheme(map);}
+    function decorFile(map) {return (isWinterTheme(map)?'winter':'abandoned')+'-decorations-formal.tsx';}
+    function setSeasonLayers(map, visible) {
+        ['Base','Corners','Edges','Scatter','RoomLeaves','Grass','Props','Components','Scenes','else'].forEach(function(suffix){var l=layer(map,PREFIX+suffix);if(l)l.visible=visible;});
     }
     var BACKGROUND_SIZE=4800,PIECE_SIZE=1600,PIECE_COUNT=9;
     function pieceKey(index){var n=index+1;return 'backgroundcorners_'+(n<10?'0':'')+n+'.png';}
@@ -189,7 +208,7 @@ var GhostTheme = (function () {
         var ts=new Tileset(name);ts.objectAlignment=Tileset.BottomLeft;
         specs.forEach(function(spec){
             var path=FileInfo.joinPaths(dir,spec.key);
-            if(!File.exists(path))throw new Error('秋季背景散图缺失：'+spec.key);
+            if(!File.exists(path))throw new Error('主题背景散图缺失：'+spec.key);
             var tile=ts.addTile();
             tile.imageFileName=path;
             tile.imageRect={x:spec.localX,y:spec.localY,width:spec.localW,height:spec.localH};
@@ -255,7 +274,7 @@ var GhostTheme = (function () {
             var fromMarker=current.tileset.name===name;
             var sourceName=fromMarker?current.property('ghost.roadSourceTileset'):current.tileset.name;
             var id=fromMarker?current.property('ghost.roadSourceId'):current.id;
-            var isTheme=['map01','map01-original','abandoned-map01','abandoned-map03-formal','ghost-road-theme'].indexOf(sourceName)>=0;
+            var isTheme=['map01','map01-original','abandoned-map01','abandoned-map03-formal','winter-map03-formal','ghost-road-theme'].indexOf(sourceName)>=0;
             var source=isTheme?themeTileset:map.tilesets.filter(function(ts){return ts.name===sourceName;})[0];
             var original=source&&source.tile(id);
             var replacement=hasPixels(original)?original:marker(isTheme?'ghost-road-theme':sourceName,id);
@@ -267,19 +286,64 @@ var GhostTheme = (function () {
         }
         edit.apply();
     }
-    function applyTheme(map) {
+    // Legacy SVN maps also contain a hand-built collection with different IDs.
+    // Resolve those by filename, and keep manual positions, scale and mirror flags.
+    function switchDecor(map,decor,winter){
+        var legacyIds={'zuhe.png':9,'honghuanggui.png':9,'shiguanzhuozuhe.png':11,
+            'tongluoyekuloutou.png':21,'miehuoqizuhe.png':22,'shenghuaxiang.png':23,
+            'shenghuatong.png':23,'xiangzizuo.png':24,'xiangzizuo1.png':25,'guandao.png':27,
+            'shuzhuang.png':28,'shibei.png':29,'dumogu.png':30,'gudui.png':14,
+            'caoduoshang.png':7,'caoduozuo.png':8,'caoduoyou.png':19,'caokaobei11.png':12,
+            'zhongjianluoye.png':1,'zuoshangjiaoluoye.png':2,'luoyeyoushangjiao.png':20};
+        var outgoing=winter?['abandoned-formal','abandoned-decorations-formal']:['winter-decorations-formal'];
+        var previous=map.tilesets.filter(function(t){return outgoing.indexOf(t.name)>=0;});
+
+        map.layers.forEach(function(g){
+            if(!g.isObjectLayer||g.name.indexOf(PREFIX)!==0)return;
+            var auto=['Edges','RoomLeaves','Grass','Scatter'].indexOf(g.name.slice(PREFIX.length))>=0;
+            g.objects.slice().forEach(function(o){
+                var t=o.tile;
+                if(!t)return;
+                if(o.property('ghost.hiddenBySeason')&&outgoing.indexOf(t.tileset.name)<0){
+                    o.visible=true;o.removeProperty('ghost.hiddenBySeason');
+                }
+                if(previous.indexOf(t.tileset)<0)return;
+                if(auto&&!g.locked&&o.property('ghost.generatedBy')===OWNER&&!o.property('ghost.locked')){g.removeObject(o);return;}
+                var id=t.tileset.name==='abandoned-formal'?legacyIds[FileInfo.fileName(t.imageFileName)]:t.id;
+                if(winter)id=({10:23,13:12,16:5,17:6,18:3,26:9,36:4})[id]||id;
+                var next=id&&decor.tile(id);
+                if(!next){
+                    if(o.visible){o.setProperty('ghost.hiddenBySeason',true);o.visible=false;}
+                    return;
+                }
+                var w=next.width*o.width/t.width,h=next.height*o.height/t.height;
+                var flip=o.tileFlippedHorizontally,vertical=o.tileFlippedVertically;
+                o.tile=next;o.width=w;o.height=h;
+                o.tileFlippedHorizontally=flip;o.tileFlippedVertically=vertical;
+                if(o.name===t.property('ghost.label')||!o.name)o.name=next.property('ghost.label');
+                o.setProperty('ghost.assetKey',next.property('ghost.key'));
+            });
+        });
+        var used=map.usedTilesets();
+        previous.forEach(function(ts){if(used.indexOf(ts)<0)map.removeTileset(ts);});
+    }
+    function applyTheme(map,season) {
         requireMap(map);
+        season=season||'autumn';
+        if(season!=='autumn'&&season!=='winter')throw new Error('无效的地图主题');
+        var winter=season==='winter',prefix=winter?'winter':'abandoned';
         var failure=null;
         // Include embedded legacy tileset upgrades in the same undo operation.
-        map.macro('切换到秋季地图主题',function(){
+        map.macro(winter?'切换到冬季地图主题':'切换到秋季地图主题',function(){
         try{
-        var walls=load(map,'abandoned-map03-formal.tsx'),decor=load(map,'abandoned-decorations-formal.tsx');
-        var old=map.tilesets.filter(function(t){return t&&(t.name==='map01'||t.name==='map01-original'||t.name==='abandoned-map01'||t.name==='abandoned-map03-formal');});
-        if(!old.length && !map.tilesets.some(function(t){return t&&(t.name==='abandoned-map01'||t.name==='abandoned-map03-formal');}))throw new Error('未找到 map01 图集，暂不自动替换其他主题');
+        var walls=load(map,prefix+'-map03-formal.tsx'),decor=load(map,prefix+'-decorations-formal.tsx');
+        var old=map.tilesets.filter(function(t){return t&&(t.name==='map01'||t.name==='map01-original'||t.name==='abandoned-map01'||t.name==='abandoned-map03-formal'||t.name==='winter-map03-formal');});
+        if(!old.length)throw new Error('未找到 map01 图集，暂不自动替换其他主题');
         var pieceDir=themeImageDirectory(decor),specs=backgroundLayout(map);
-        if(!specs.length)throw new Error('秋季背景散图没有可显示的区域');
+        if(!specs.length)throw new Error('主题背景散图没有可显示的区域');
         var pieceTiles=syncPieceTileset(map,specs,pieceDir);
             old.forEach(function(t){if(t===walls)return;if(!map.replaceTileset(t,walls))throw new Error('替换图集失败');});if(map.tilesets.indexOf(decor)<0)map.addTileset(decor);
+            switchDecor(map,decor,winter);
             updateRoadDisplay(map,walls);
             // Old ground contains stray floor cells in the outer border. Reveal the new base there.
             var ground=layer(map,'Ground'),floors=layer(map,'Floor'),polys=[];
@@ -287,7 +351,7 @@ var GhostTheme = (function () {
             if(ground&&ground.isTileLayer&&polys.length){var edit=ground.edit();
                 for(var gy=0;gy<map.height;gy++)for(var gx=0;gx<map.width;gx++){
                     var tile=ground.tileAt(gx,gy);
-                    if(tile&&tile.tileset.name==='abandoned-map03-formal'&&(tile.id<=3||(tile.id>=42&&tile.id<=62))&&!polys.some(function(p){return pointIn(p,(gx+.5)*100,(gy+.5)*100);}))edit.setTile(gx,gy,null);
+                    if(tile&&tile.tileset.name===walls.name&&(tile.id<=3||(tile.id>=42&&tile.id<=62))&&!polys.some(function(p){return pointIn(p,(gx+.5)*100,(gy+.5)*100);}))edit.setTile(gx,gy,null);
                 }edit.apply();
             }
             var base=layer(map,PREFIX+'Base');
@@ -298,7 +362,7 @@ var GhostTheme = (function () {
             base.objects.slice().forEach(function(o){base.removeObject(o);});
             specs.forEach(function(spec,index){
                 var tile=pieceTiles.tile(index);
-                if(!tile||!tile.image||tile.image.width>2048||tile.image.height>2048)throw new Error('秋季背景散图无效：'+spec.key);
+                if(!tile||!tile.image||tile.image.width>2048||tile.image.height>2048)throw new Error('主题背景散图无效：'+spec.key);
                 var bg=new MapObject('背景 '+spec.col+','+spec.row);
                 bg.tile=tile;bg.x=spec.x;bg.y=spec.y;bg.width=spec.width;bg.height=spec.height;bg.rotation=0;bg.visible=true;
                 bg.setProperty('ghost.generatedBy',OWNER);
@@ -308,8 +372,11 @@ var GhostTheme = (function () {
             });
             var corners=layer(map,PREFIX+'Corners');
             if(corners){corners.locked=false;map.removeLayer(corners);}
-            base.locked=true;setAutumnLayers(map,true);map.setProperty('ghost.theme','abandoned-v1');map.setProperty('ghost.mapTheme','autumn');map.setProperty('ghost.decorationRules',FORMAL_RULE_VERSION);
-            group(map,'Edges');group(map,'Scatter');group(map,'Props');group(map,'RoomLeaves');group(map,'Grass');
+            base.locked=true;setSeasonLayers(map,true);map.setProperty('ghost.theme',prefix+'-v1');map.setProperty('ghost.mapTheme',season);map.setProperty('ghost.decorationRules',winter?'winter-formal-v1':FORMAL_RULE_VERSION);
+            ['Edges','Scatter','Props','RoomLeaves','Grass'].forEach(function(suffix){
+                var g=layer(map,PREFIX+suffix);
+                if(!g||!g.isObjectLayer)group(map,suffix);
+            });
         }catch(e){failure=e;}
         });
         // Tiled's macro callback reports uncaught JS errors without propagating
@@ -322,14 +389,14 @@ var GhostTheme = (function () {
         map.macro('切换到原始主题',function(){
             try{
             var original=load(map,'map01-original.tsx');
-            var old=map.tilesets.filter(function(t){return t&&(t.name==='abandoned-map03-formal'||t.name==='abandoned-map01'||t.name==='map01');});
+            var old=map.tilesets.filter(function(t){return t&&(t.name==='abandoned-map03-formal'||t.name==='winter-map03-formal'||t.name==='abandoned-map01'||t.name==='map01');});
             old.forEach(function(t){if(t===original)return;if(!map.replaceTileset(t,original))throw new Error('恢复原始图集失败');});
             updateRoadDisplay(map,original);
             ['Edges','Scatter','RoomLeaves','Grass'].forEach(function(suffix){
                 var g=layer(map,PREFIX+suffix);if(!g||!g.isObjectLayer)return;
                 g.objects.slice().forEach(function(o){if(o.property('ghost.generatedBy')===OWNER)g.removeObject(o);});
             });
-            setAutumnLayers(map,false);
+            setSeasonLayers(map,false);
             map.setProperty('ghost.mapTheme','original');
             }catch(e){failure=e;}
         });
@@ -356,15 +423,16 @@ var GhostTheme = (function () {
     function region(map){var b=map.selectedArea.boundingRect;if(!b||b.width<=0||b.height<=0)return null;return {x:b.x*100,y:b.y*100,right:(b.x+b.width)*100,bottom:(b.y+b.height)*100};}
     function scatter(map,options) {
         // Formal scatter is biased toward edges and prop halos; callers should use small density values.
-        requireMap(map);if(!isAutumnTheme(map))throw new Error('请先切换到秋季地图');
+        requireMap(map);if(!isSeasonal(map))throw new Error('请先应用秋季或冬季地图');
         var road=layer(map,'Road');if(!road||!road.isTileLayer)throw new Error('缺少 Road 瓦片层');
-        var ts=load(map,'abandoned-decorations-formal.tsx'),g=layer(map,PREFIX+'Scatter'),area=options.region||null,random=rng(options.seed),blocked=protectedRects(map),keep=[];
+        var ts=load(map,decorFile(map)),g=layer(map,PREFIX+'Scatter'),area=options.region||null,random=rng(options.seed),blocked=protectedRects(map),keep=[];
         if(g&&g.locked)throw new Error('散布图层已锁定');
         ['Props','Components','Scenes','Edges','RoomLeaves','Grass','Scatter'].forEach(function(s){var l=layer(map,PREFIX+s);if(l)l.objects.forEach(function(o){if(s!=='Scatter'||o.property('ghost.locked')||o.property('ghost.generatedBy')!==OWNER||(area&&!intersects(o,area))){var b=bounds(o);b.accent=o.tile&&o.tile.property('ghost.category')==='accent';keep.push(b);}});});
         var leafIds=[3,4,5,6,14,15,18,36],accentIds=ts.tiles.filter(function(t){return t.property('ghost.category')==='accent';}).map(function(t){return t.id;});
         var cfg=rules(map).randomAccents||{mixedChance:.16,densityFactor:.22,minSpacing:180,minScale:.75,maxScale:1};
         var accentsOnly=options.category==='accents',mixed=options.category==='mixed';
         var result=[],ids=options.category==='paper'?[16,17]:options.category==='small-leaf'?leafIds:leafIds.concat([16,17]);
+        if(isWinterTheme(map))ids=ts.tiles.filter(function(t){return t.property('ghost.category')==='fragment';}).map(function(t){return t.id;});
         for(var y=0;y<map.height;y++)for(var x=0;x<map.width;x++) {
             if(!roadAt(road,x,y,map))continue;
             var edge=!roadAt(road,x-1,y,map)||!roadAt(road,x+1,y,map)||!roadAt(road,x,y-1,map)||!roadAt(road,x,y+1,map);
@@ -385,13 +453,13 @@ var GhostTheme = (function () {
     function wallMask(map) {
         var ground=layer(map,'Ground'),mask={};if(!ground||!ground.isTileLayer)throw new Error('缺少 Ground');
         for(var y=0;y<map.height;y++)for(var x=0;x<map.width;x++){
-            var t=ground.tileAt(x,y);if(t&&t.tileset&&(t.tileset.name==='map01'||t.tileset.name==='abandoned-map01'||t.tileset.name==='abandoned-map03-formal')&&t.id>=8&&t.id<=41)mask[x+','+y]=true;
+            var t=ground.tileAt(x,y);if(t&&t.tileset&&(t.tileset.name==='map01'||t.tileset.name==='abandoned-map01'||t.tileset.name==='abandoned-map03-formal'||t.tileset.name==='winter-map03-formal')&&t.id>=8&&t.id<=41)mask[x+','+y]=true;
         }return mask;
     }
     function rules(map) {
         var projectRoot=projectThemeRoot(map),roots=projectRoot?[projectRoot,bundledRoot].filter(function(r){return !!r;}):resourceRoots(map),failures=[];
         function read(root){
-            var path=FileInfo.joinPaths(root,'decoration-rules-formal.json');
+            var path=FileInfo.joinPaths(root,isWinterTheme(map)?'decoration-rules-winter.json':'decoration-rules-formal.json');
             if(!File.exists(path))return null;
             var f=null;
             try{f=new TextFile(path,TextFile.ReadOnly);var config=JSON.parse(f.readAll());
@@ -435,11 +503,11 @@ var GhostTheme = (function () {
     }
     function insideMap(map,b){return b.x>=0&&b.y>=0&&b.right<=map.width*100&&b.bottom<=map.height*100;}
     function edges(map) {
-        requireMap(map);if(!isAutumnTheme(map))throw new Error('请先切换到秋季地图');
+        requireMap(map);if(!isSeasonal(map))throw new Error('请先应用秋季或冬季地图');
         // Wall runs already end at the doorway. The scatter clearance would
         // discard whole hay sprites on the adjacent solid wall as well.
-        var cfg=rules(map).wallHay,ts=load(map,'abandoned-decorations-formal.tsx'),blocked=protectedRects(map,true,0),g=layer(map,PREFIX+'Edges'),result=[];
-        if(g&&g.locked)throw new Error('草垛图层已锁定');
+        var cfg=rules(map).wallHay,ts=load(map,decorFile(map)),blocked=protectedRects(map,true,0),g=layer(map,PREFIX+'Edges'),result=[];
+        if(g&&g.locked)throw new Error('墙外装饰图层已锁定');
         var keep=existingBounds(map,['Props','Components','Scenes','Edges'],'Edges');
         wallRuns(map,cfg.sides).forEach(function(run){
             var id=run.side==='top'?7:run.side==='left'?8:19,t=ts.tile(id),size=run.horizontal?t.width:t.height;
@@ -454,13 +522,13 @@ var GhostTheme = (function () {
                 o.setProperty('ghost.wallSide',run.side);o.setProperty('ghost.runStart',run.start);o.setProperty('ghost.runEnd',run.end);result.push(o);
             }
         });
-        map.macro('沿连续墙段铺草垛',function(){g=group(map,'Edges');clearGenerated(g);result.forEach(function(o){g.addObject(o);});});return result.length;
+        map.macro('布置墙外装饰',function(){g=group(map,'Edges');clearGenerated(g);result.forEach(function(o){g.addObject(o);});});return result.length;
     }
     function roomLeaves(map, options) {
-        requireMap(map);if(!isAutumnTheme(map))throw new Error('请先切换到秋季地图');
+        requireMap(map);if(!isSeasonal(map))throw new Error('请先应用秋季或冬季地图');
         options=options||{mode:'both'};
-        var cfg=rules(map).roomLeafPiles,ts=load(map,'abandoned-decorations-formal.tsx'),walls=wallMask(map),g=layer(map,PREFIX+'RoomLeaves');
-        if(g&&g.locked)throw new Error('叶堆图层已锁定');
+        var cfg=rules(map).roomLeafPiles,ts=load(map,decorFile(map)),walls=wallMask(map),g=layer(map,PREFIX+'RoomLeaves');
+        if(g&&g.locked)throw new Error('室内装饰图层已锁定');
         var blocked=protectedRects(map,false),occupied=existingBounds(map,['Props','Components','Scenes','RoomLeaves'],'RoomLeaves'),results=[];
         function wallAt(x,y){return !!walls[Math.floor(x/100)+','+Math.floor(y/100)];}
         function add(room,id,x,y,kind,ax,ay,side){
@@ -491,7 +559,7 @@ var GhostTheme = (function () {
                 }
             }
         });
-        map.macro('布置上侧墙根与左右上角叶堆',function(){
+        map.macro('布置室内墙根装饰',function(){
             g=group(map,'RoomLeaves');clearGenerated(g);results.forEach(function(o){g.addObject(o);});
             var old=layer(map,PREFIX+'Scatter');if(old&&!old.locked)old.objects.slice().forEach(function(o){
                 if(o.property('ghost.generatedBy')===OWNER&&!o.property('ghost.locked')&&['leaves_a','leaves_b','中间落叶.png','左上角落叶.png','落叶-右上角.png'].indexOf(o.property('ghost.assetKey'))>=0)old.removeObject(o);
@@ -499,8 +567,8 @@ var GhostTheme = (function () {
         });return results.length;
     }
     function grass(map,seed) {
-        requireMap(map);if(!isAutumnTheme(map))throw new Error('请先切换到秋季地图');
-        var cfg=rules(map).wallGrass,ts=load(map,'abandoned-decorations-formal.tsx'),g=layer(map,PREFIX+'Grass');
+        requireMap(map);if(!isSeasonal(map))throw new Error('请先应用秋季或冬季地图');
+        var cfg=rules(map).wallGrass,ts=load(map,decorFile(map)),g=layer(map,PREFIX+'Grass');
         if(g&&g.locked)throw new Error('小草图层已锁定');
         var random=rng(seed||20261013),blocked=protectedRects(map,false),keep=existingBounds(map,['Props','Components','Scenes','Edges','RoomLeaves','Grass'],'Grass'),result=[];
         wallRuns(map,cfg.sides).forEach(function(run){
@@ -521,16 +589,16 @@ var GhostTheme = (function () {
         });
         map.macro('沿墙根联排布置小草',function(){g=group(map,'Grass');clearGenerated(g);result.forEach(function(o){g.addObject(o);});});return result.length;
     }
-    function placementCatalog(map,category) {
-        var ts=load(map,'abandoned-decorations-formal.tsx');
+    function placementCatalog(map,category,existing) {
+        var ts=existing||load(map,decorFile(map));
         return ts.tiles.filter(function(t){return t.property('ghost.category')===(category||'prop');}).map(function(t){return {id:t.id,label:String(t.property('ghost.label')),category:t.property('ghost.category')};});
     }
     function propCatalog(map) {return placementCatalog(map,'prop');}
     function placementLayer(o){var category=o.tile.property('ghost.category');return category==='scene'?'Scenes':category==='component'?'Components':'Props';}
     function candidate(map,id,x,y,scale,flip) {
-        requireMap(map);if(!isAutumnTheme(map))throw new Error('请先切换到秋季地图');
+        requireMap(map);if(!isSeasonal(map))throw new Error('请先应用秋季或冬季地图');
         if(!isFinite(x)||!isFinite(y)||!isFinite(scale)||scale<=0)throw new Error('摆放坐标或缩放无效');
-        var ts=load(map,'abandoned-decorations-formal.tsx'),t=ts.tile(id);
+        var ts=load(map,decorFile(map)),t=ts.tile(id);
         if(!t||['prop','component','scene'].indexOf(t.property('ghost.category'))<0)throw new Error('请选择成套设备、组合零件或场景边角');
         var o=object(ts,id,x,y,scale,0);o.tileFlippedHorizontally=!!flip;return o;
     }
@@ -602,7 +670,7 @@ var GhostTheme = (function () {
     function beginPlacement(map,id,scale){
         candidate(map,id,0,0,scale,false); // Validate before activating a tool.
         var tool=ensurePlacementTool();
-        placement={map:map,id:id,scale:scale,flip:false,categoryLayer:placementLayer(candidate(map,id,0,0,scale,false)),tileset:load(map,'abandoned-decorations-formal.tsx')};
+        placement={map:map,id:id,scale:scale,flip:false,categoryLayer:placementLayer(candidate(map,id,0,0,scale,false)),tileset:load(map,decorFile(map))};
         tiled.mapEditor.selectedTool=tiled.mapEditor.tool('GhostTheme_PlaceProp');
         placementStatus('移动鼠标预览，单击放置一个后结束；H 镜像，右键/Esc 取消');return tool;
     }
@@ -629,9 +697,18 @@ var GhostTheme = (function () {
         var density=options.density===undefined?12:options.density;
         // Keep the one-click action self-contained: a fresh map receives the
         // theme first, while existing devices remain in their own manual layer.
-        applyTheme(map);
-        var hay=edges(map),leaves=roomLeaves(map,{mode:'both'}),grassCount=grass(map,seed),scatterCount=scatter(map,{seed:seed,density:density,category:'mixed',region:options.region||null});
-        return {hay:hay,leaves:leaves,grass:grassCount,scatter:scatterCount,total:hay+leaves+grassCount+scatterCount};
+        applyTheme(map,options.theme||(isWinterTheme(map)?'winter':'autumn'));
+        // Keep the user's locked layout while changing the artwork in place.
+        var skipped=[];
+        function unlocked(suffix){
+            if(!layer(map,PREFIX+suffix).locked)return true;
+            skipped.push(suffix);return false;
+        }
+        var hay=unlocked('Edges')?edges(map):0;
+        var leaves=unlocked('RoomLeaves')?roomLeaves(map,{mode:'both'}):0;
+        var grassCount=unlocked('Grass')?grass(map,seed):0;
+        var scatterCount=unlocked('Scatter')?scatter(map,{seed:seed,density:density,category:'mixed',region:options.region||null}):0;
+        return {hay:hay,leaves:leaves,grass:grassCount,scatter:scatterCount,skipped:skipped,total:hay+leaves+grassCount+scatterCount};
     }
     // ScriptDialog has WA_DeleteOnClose. Snapshot widget values BEFORE accept().
     function acceptValues(dialog, read, receive) {
@@ -647,7 +724,7 @@ var GhostTheme = (function () {
         d.addHeading('地图主题',true);
         // ScriptDialog has no tab container. Exclusive, styled page buttons
         // switch complete widget sets, including field labels.
-        var tabs=[d.addButton('原始主题'),d.addButton('秋季地图')];
+        var tabs=[d.addButton('原始主题'),d.addButton('秋季地图'),d.addButton('冬季地图')];
         tabs.forEach(function(tab){tab.checkable=true;tab.minimumHeight=32;tab.styleSheet='QPushButton { padding: 6px 24px; border: 0; border-bottom: 3px solid #c9c9c9; border-radius: 0; } QPushButton:checked { color: #2468cc; border-bottom-color: #2468cc; font-weight: bold; background: #edf3ff; }';});
         d.addNewRow();
         var status=d.addLabel('选择主题页签，再点击应用。每次地图操作均可撤销。');panelStatus=status;
@@ -658,53 +735,76 @@ var GhostTheme = (function () {
         function field(text,make,inline){if(!inline)d.addNewRow();widget(d.addLabel(text));return widget(make());}
         function run(fn){return function(){try{var map=tiled.activeAsset;requireMap(map);var result=fn(map);status.text=result||'完成';}catch(e){status.text='未执行：'+e.message;}};}
         function button(text,fn){var b=widget(d.addButton(text));b.clicked.connect(run(fn));return b;}
+        var applyButton,edgeButton,roomButton,summary,device,thumbnail,catalogTileset;
+        function selectedSeason(){return selectedPage===2?'winter':'autumn';}
+        function seasonName(){return selectedPage===2?'冬季地图':'秋季地图';}
+        function requireSelected(map){
+            if(!(selectedPage===2?isWinterTheme(map):isAutumnTheme(map)))throw new Error('请先应用'+seasonName());
+        }
+        function seasonButton(text,fn){return button(text,function(m){requireSelected(m);return fn(m);});}
         function selectPage(index){
             stopPlacement();
             selectedPage=index;
-            tabs.forEach(function(tab,i){tab.checked=i===index;pages[i].forEach(function(w){w.visible=i===index;});});
+            tabs.forEach(function(tab,i){tab.checked=i===index;});
+            pages.forEach(function(list,i){list.forEach(function(w){w.visible=i===Math.min(index,1);});});
+            var winter=index===2;
+            applyButton.text='应用'+seasonName();
+            edgeButton.text=winter?'生成墙外积雪':'生成草垛';
+            roomButton.text=winter?'生成室内雪堆':'生成落叶堆';
+            summary.text=winter?'墙外积雪、覆雪小草、随机点缀、室内雪堆一起生成，设备另行放置。':'草垛、小草、随机点缀、落叶堆一起生成，设备另行放置。';
+            catalog=[];catalogMap=null;catalogTileset=null;device.clear();thumbnail.image=new Image();
             updateAdvanced();
-            status.text=index===0?'原始主题：使用原始地图，不生成秋季装饰。':'秋季地图：应用主题后，可一键生成环境或单独放置设备。';
+            status.text=index===0?'原始主题不生成季节装饰。':'应用'+seasonName()+'后，可一键生成环境或单独放置设备。';
+            var m=tiled.activeAsset;
+            if(index&&m&&m.isTileMap&&(winter?isWinterTheme(m):isAutumnTheme(m))){
+                // Browsing tabs must not upgrade legacy tilesets or write files.
+                var ts=m.tilesets.filter(function(t){return t.name===decorFile(m).replace('.tsx','');})[0];
+                if(ts&&validTileset(ts,decorFile(m)))refreshCatalog(m,ts);
+            }
         }
-        function updateAdvanced(){advanced.forEach(function(w){w.visible=selectedPage===1&&adjustments.checked;});d.size=Qt.size(d.width,1);}
+        function updateAdvanced(){advanced.forEach(function(w){w.visible=selectedPage>0&&adjustments.checked;});d.size=Qt.size(d.width,1);}
         tabs.forEach(function(tab,i){tab.clicked.connect(function(){selectPage(i);});});
         heading('原始主题');
-        label('恢复原始墙面和地面；此主题不使用秋季装饰。');
-        label('应用时清理秋季自动装饰（含锁定项），隐藏秋季手动摆放物；可撤销。');
-        button('应用原始主题',function(m){stopPlacement();applyOriginalTheme(m);return '已应用原始主题；秋季自动装饰已清理';});
+        label('恢复原始墙面和地面；此主题不使用季节装饰。');
+        label('应用时清理季节自动装饰（含锁定项），隐藏季节手动摆放物；可撤销。');
+        button('应用原始主题',function(m){stopPlacement();applyOriginalTheme(m);return '已应用原始主题；季节自动装饰已清理';});
         page=1;
-        heading('秋季地图');
-        button('应用秋季地图',function(m){stopPlacement();applyTheme(m);refreshCatalog(m);return '已应用秋季地图；可一键生成环境装饰';});
+        heading('切换主题');
+        applyButton=button('应用秋季地图',function(m){stopPlacement();applyTheme(m,selectedSeason());refreshCatalog(m);return '已应用'+seasonName()+'，可一键生成环境装饰';});
         heading('一键生成');
-        label('草垛、小草、随机点缀、落叶堆一起生成，设备另行放置。');
-        button('一键生成环境装饰',function(m){var result=generateEnvironment(m,{seed:seed,density:density.value,region:region(m)});return '已生成：草垛 '+result.hay+'、小草 '+result.grass+'、随机点缀 '+result.scatter+'、落叶堆 '+result.leaves;});
+        summary=label('');
+        button('一键生成环境装饰',function(m){stopPlacement();
+            var result=generateEnvironment(m,{theme:selectedSeason(),seed:seed,density:density.value,region:region(m)});
+            refreshCatalog(m);
+            return '已生成'+(isWinterTheme(m)?'墙外积雪 ':'草垛 ')+result.hay+'、小草 '+result.grass+'、随机点缀 '+result.scatter+(isWinterTheme(m)?'、室内雪堆 ':'、落叶堆 ')+result.leaves+(result.skipped.length?'，保留 '+result.skipped.length+' 个锁定层':'');
+        });
         density=field('密度 %',function(){return d.addNumberInput('',12);});density.minimum=1;density.maximum=60;
         d.addNewRow();adjustments=widget(d.addCheckBox('展开单项调整',false));var advancedStart=pages[1].length;
         heading('单项调整');
-        button('生成草垛',function(m){return '已生成 '+edges(m)+' 个草垛';});
-        button('生成小草',function(m){return '已放置 '+grass(m,seed)+' 丛小草';});
-        button('生成随机点缀',function(m){return '已散布 '+scatter(m,{seed:seed,density:density.value,category:'mixed',region:region(m)})+' 处综合点缀';});
-        var leafMode=field('落叶位置',function(){return d.addComboBox('',['贴墙 + 角落','仅贴墙','仅角落']);});
-        button('生成落叶堆',function(m){return '已布置 '+roomLeaves(m,{mode:['both','edge','corner'][leafMode.currentIndex]})+' 处室内叶堆';});
+        edgeButton=seasonButton('生成草垛',function(m){return '已生成 '+edges(m)+' 处墙外装饰';});
+        seasonButton('生成小草',function(m){return '已放置 '+grass(m,seed)+' 丛小草';});
+        seasonButton('生成随机点缀',function(m){return '已散布 '+scatter(m,{seed:seed,density:density.value,category:'mixed',region:region(m)})+' 处综合点缀';});
+        var leafMode=field('室内位置',function(){return d.addComboBox('',['贴墙 + 角落','仅贴墙','仅角落']);});
+        roomButton=seasonButton('生成落叶堆',function(m){return '已布置 '+roomLeaves(m,{mode:['both','edge','corner'][leafMode.currentIndex]})+' 处室内装饰';});
         advanced=pages[1].slice(advancedStart);adjustments.toggled.connect(updateAdvanced);
         heading('设备放置');
-        var device=field('设备',function(){return d.addComboBox('',[]);});
+        device=field('设备',function(){return d.addComboBox('',[]);});
         var scale=field('缩放',function(){return d.addNumberInput('',1);},true);
         scale.minimum=.1;scale.maximum=3;scale.decimals=2;scale.value=1;
-        var thumbnail=field('预览',function(){return d.addImage('',new Image());});
-        function showAsset(){if(!catalogMap||!catalog[device.currentIndex])return;var t=load(catalogMap,'abandoned-decorations-formal.tsx').tile(catalog[device.currentIndex].id);thumbnail.image=t.image.copy(t.imageRect).scaled(140,90,Image.KeepAspectRatio,Image.SmoothTransformation);}
-        function refreshCatalog(m){catalog=propCatalog(m);catalogMap=m;device.clear();device.addItems(catalog.map(function(a){return a.label;}));showAsset();}
+        thumbnail=field('预览',function(){return d.addImage('',new Image());});
+        function showAsset(){if(!catalogMap||!catalog[device.currentIndex])return;var t=catalogTileset.tile(catalog[device.currentIndex].id);thumbnail.image=t.image.copy(t.imageRect).scaled(140,90,Image.KeepAspectRatio,Image.SmoothTransformation);}
+        function refreshCatalog(m,existing){catalogTileset=existing||load(m,decorFile(m));catalog=placementCatalog(m,'prop',catalogTileset);catalogMap=m;device.clear();device.addItems(catalog.map(function(a){return a.label;}));showAsset();}
         device.currentIndexChanged.connect(showAsset);
-        button('刷新素材库',function(m){refreshCatalog(m);return '已加载 '+catalog.length+' 项素材';});
-        button('放置一个',function(m){if(catalogMap!==m)refreshCatalog(m);if(!catalog[device.currentIndex])throw new Error('请刷新素材库');beginPlacement(m,catalog[device.currentIndex].id,scale.value);return '单击放置一个后自动结束 · H 镜像 · Shift 自由定位 · 右键/Esc 取消';});
+        seasonButton('刷新素材库',function(m){refreshCatalog(m);return '已加载 '+catalog.length+' 项素材';});
+        seasonButton('放置一个',function(m){if(catalogMap!==m||m.tilesets.indexOf(catalogTileset)<0)refreshCatalog(m);if(!catalog[device.currentIndex])throw new Error('请刷新素材库');beginPlacement(m,catalog[device.currentIndex].id,scale.value);return '单击放置一个后自动结束 · H 镜像 · Shift 自由定位 · 右键/Esc 取消';});
         button('结束放置',function(){stopPlacement();return '可在地图中选择、拖动摆放物';});
         heading('装饰管理');
-        button('锁定 / 解锁所选装饰',function(m){m.macro('锁定所选装饰',function(){m.selectedObjects.forEach(function(o){if(o.property('ghost.generatedBy')===OWNER)o.setProperty('ghost.locked',!o.property('ghost.locked'));});});return '所选装饰锁定状态已切换';});
+        seasonButton('锁定 / 解锁所选装饰',function(m){m.macro('锁定所选装饰',function(){m.selectedObjects.forEach(function(o){if(o.property('ghost.generatedBy')===OWNER)o.setProperty('ghost.locked',!o.property('ghost.locked'));});});return '所选装饰锁定状态已切换';});
         var resetMode=field('重置范围',function(){return d.addComboBox('',['未锁定自动装饰','全部主题装饰（含设备和锁定项）']);});
-        button('重置装饰物',function(m){return '已清理 '+reset(m,resetMode.currentIndex===1)+' 个装饰物';});
+        seasonButton('重置装饰物',function(m){return '已清理 '+reset(m,resetMode.currentIndex===1)+' 个装饰物';});
         d.addNewRow();d.addButton('关闭面板').clicked.connect(function(){d.accept();});
         var active=tiled.activeAsset;
-        selectPage(active&&active.isTileMap&&isAutumnTheme(active)?1:0);d.show();
-        try{if(active&&active.isTileMap&&isAutumnTheme(active))refreshCatalog(active);}catch(e){status.text=e.message;}
+        selectPage(active&&active.isTileMap?(isWinterTheme(active)?2:isAutumnTheme(active)?1:0):0);d.show();
         return d;
     }
     function setupUI(){

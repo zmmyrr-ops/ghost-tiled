@@ -41,7 +41,7 @@ def run(code,tmp,inputs):
 
 with tempfile.TemporaryDirectory(prefix='主题资源测试-') as tmp:
     tmp=Path(tmp);cases=[]
-    for kind in ['nested','absent','malformed','missing-image','bad-rules','project-pinyin']:
+    for kind in ['nested','absent','malformed','missing-image','bad-rules','old-autumn','project-pinyin']:
         project=tmp/kind;folder=project/'maps/nested';folder.mkdir(parents=True)
         source=folder/'测试地图.tmx';doc=ET.parse(root/'Map_model/Map_1.tmx')
         for image in doc.iter('image'):
@@ -52,6 +52,8 @@ with tempfile.TemporaryDirectory(prefix='主题资源测试-') as tmp:
             for image in (root/'Map_img/themes/abandoned-formal').iterdir():
                 if image.is_file() and image.name.isascii():shutil.copy2(image,images/image.name)
             shutil.copy2(root/'Map_img/map01.png',project/'Map_img/map01.png')
+        elif kind=='old-autumn':
+            shutil.copytree(bundle,folder/'ghost-theme-assets-v1',ignore=shutil.ignore_patterns('winter-*','decoration-rules-winter.json'))
         elif kind!='absent':shutil.copytree(bundle,project,dirs_exist_ok=True)
         if kind=='malformed':(project/'Map_tsx/abandoned-map03-formal.tsx').write_text('<broken')
         if kind=='missing-image':(project/'Map_img/themes/abandoned-formal/backgroundcorners_01.png').unlink()
@@ -65,6 +67,10 @@ tiled.assetOpened.connect(function(map){
  try{
  GhostTheme.applyTheme(map);GhostTheme.generateEnvironment(map,{seed:1,density:12});
  assert(GhostTheme.propCatalog(map).length===7,c.kind+': missing devices');
+ if(c.kind==='old-autumn'||c.kind==='absent'||c.kind==='nested'){
+   GhostTheme.generateEnvironment(map,{theme:'winter'});
+   assert(map.property('ghost.mapTheme')==='winter'&&GhostTheme.propCatalog(map).length===7,'portable winter');
+ }
  GhostTheme.applyOriginalTheme(map);GhostTheme.applyTheme(map);
  tiled.mapFormat('tmx').write(map,c.saved);
  var installed=FileInfo.joinPaths(FileInfo.path(c.source),'ghost-theme-assets-v1','Map_tsx/abandoned-decorations-formal.tsx');
